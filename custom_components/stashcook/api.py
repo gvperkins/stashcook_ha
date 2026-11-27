@@ -97,5 +97,21 @@ class StashcookClient:
         data = await self._get("/meals", {"start": start, "end": end})
         return data if isinstance(data, list) else []
 
+    async def async_get_profile(self) -> dict[str, Any]:
+        return await self._get("/profile")
+
+    async def async_get_library(self, user_id: int | str) -> list[dict[str, Any]]:
+        """All of one user's recipes (summary fields, including images)."""
+        out: list[dict[str, Any]] = []
+        skip = 0
+        while True:
+            page = await self._get("/recipes", {"userId": str(user_id), "skip": str(skip), "take": "40"})
+            results = page.get("results", []) if isinstance(page, dict) else (page or [])
+            out.extend(results)
+            total = page.get("totalCount", len(out)) if isinstance(page, dict) else len(out)
+            skip += len(results)
+            if not results or skip >= total or skip >= 1000:
+                return out
+
     async def async_get_recipe(self, recipe_id: str) -> dict[str, Any]:
         return await self._get(f"/recipes/{recipe_id}", {"expand": RECIPE_EXPAND})

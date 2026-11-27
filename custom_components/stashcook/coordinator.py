@@ -4,6 +4,7 @@ from __future__ import annotations
 import logging
 from datetime import date, datetime, timedelta
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlparse
 
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
@@ -12,10 +13,14 @@ from homeassistant.util import dt as dt_util
 
 from . import parser
 from .api import StashcookApiError, StashcookAuthError, StashcookClient
+from .images import SourceImages
 from .const import (
     APP_RECIPE_URL,
     CONF_CALENDAR,
     CONF_REFRESH_TOKEN,
+    CONF_SOURCES_ENTITY,
+    DEFAULT_SOURCES_ENTITY,
+    LIBRARY_CACHE_HOURS,
     CONF_UPDATE_INTERVAL,
     DAYS_AHEAD,
     DAYS_BACK,
@@ -47,6 +52,10 @@ class StashcookCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.client = StashcookClient(hass, entry.data[CONF_REFRESH_TOKEN], self._token_rotated)
         self.calendar_entity: str = _opt(entry, CONF_CALENDAR, DEFAULT_CALENDAR) or ""
         self._recipes: dict[str, tuple[datetime, dict[str, Any]]] = {}
+        self._library: tuple[datetime, list[tuple[str, str]]] | None = None
+        self._user_id: int | str | None = None
+        self._images = SourceImages(hass)
+        self.sources_entity: str = _opt(entry, CONF_SOURCES_ENTITY, DEFAULT_SOURCES_ENTITY) or ""
         minutes = int(_opt(entry, CONF_UPDATE_INTERVAL, DEFAULT_UPDATE_INTERVAL))
         super().__init__(
             hass,
@@ -73,6 +82,39 @@ class StashcookCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return cached[1] if cached else None
         self._recipes[recipe_id] = (now, data)
         return data
+
+    async def _library_match(self, name: str | None) -> str | None:
+        """Id of our own Stashcook recipe that matches a dish name, if any."""
+        if not name:
+            return None
+        now = dt_util.utcnow()
+        if not self._library or now - self._library[0] > timedelta(hours=LIBRARY_CACHE_HOURS):
+            try:
+                if self._user_id is None:
+                    self._user_id = (await self.client.async_get_profile()).get("id")
+                recipes = await self.client.async_get_library(self._user_id) if self._user_id else []
+                self._library = (now, [(r.get("name") or "", r.get("id")) for r in recipes if r.get("id")])
+            except StashcookApiError as err:
+                _LOGGER.warning("Could not read the Stashcook recipe library: %s", err)
+                if not self._library:
+                    return None
+        names = [n for n, _ in self._library[1]]
+        idx = parser.best_name_match(names, name)
+        return self._library[1][idx][1] if idx is not None else None
+
+    def _card_source(self, cards: list[str], title: str) -> str | None:
+        """Source URL of Diane's recipe card for this meal, from the sources entity."""
+        state = self.hass.states.get(self.sources_entity) if self.sources_entity else None
+        known = (state.attributes.get("cards") if state else None) or []
+        known = [c for c in known if isinstance(c, dict) and c.get("source_url")]
+        if not known:
+            return None
+        names = [c.get("title") or "" for c in known]
+        for wanted in [*cards, title]:
+            idx = parser.best_name_match(names, wanted)
+            if idx is not None:
+                return known[idx]["source_url"]
+        return None
 
     async def _calendar_events(self, start: date, end: date) -> list[dict[str, Any]]:
         if not self.calendar_entity or self.hass.states.get(self.calendar_entity) is None:
@@ -165,6 +207,16 @@ class StashcookCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             or (event or {}).get("title")
             or "Meal planned"
         )
+
+        # A note-only meal may still be one of our Stashcook recipes ("Stashcook: X" in
+        # Diane's text, or the dish name itself): use that recipe for photo, times and links.
+        library_match = False
+        if not recipe:
+            match_id = await self._library_match(parsed.get("stashcook_name") or title)
+            if match_id:
+                recipe_id = match_id
+                recipe = await self._recipe(match_id)
+                library_match = recipe is not None
         # Diane's calendar text wins (it reflects what was actually bought);
         # the Stashcook recipe fills any gaps.
         ingredients = parsed["ingredients"]
@@ -184,7 +236,22 @@ class StashcookCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         images = (recipe or {}).get("images") or []
         image = images[0] if images else {}
-        source = (recipe or {}).get("source") or {}
+        source = dict((recipe or {}).get("source") or {})
+        if not source.get("url"):
+            source_url = parsed.get("source_url") or self._card_source(parsed.get("cards") or [], title)
+            if source_url:
+                source = {"url": source_url, "name": (urlparse(source_url).hostname or "").removeprefix("www.")}
+
+        # No Stashcook photo: take the main photo from the recipe's source page.
+        image_url = image.get("medium") or image.get("large")
+        image_large = image.get("large") or image.get("medium")
+        image_source, image_credit = ("stashcook" if image_url else None), None
+        if not image_url and source.get("url"):
+            found = await self._images.image_for(source["url"])
+            if found:
+                image_url = image_large = found["url"]
+                image_source, image_credit = "web", found["credit"]
+
         headline = parsed["headline"]
         badge = parser.badge_for(headline, title)
         note = headline
@@ -200,8 +267,12 @@ class StashcookCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "planned": planned is not None,
             "recipe_id": recipe_id,
             "url": APP_RECIPE_URL.format(id=recipe_id) if recipe_id else None,
-            "image": image.get("medium") or image.get("large"),
-            "image_large": image.get("large") or image.get("medium"),
+            "library_match": library_match,
+            "image": image_url,
+            "image_large": image_large,
+            "image_source": image_source,
+            "image_credit": image_credit,
+            "cards": parsed.get("cards") or [],
             "prep_minutes": (recipe or {}).get("prepTimeMinutes"),
             "cook_minutes": (recipe or {}).get("cookTimeMinutes"),
             "total_minutes": (recipe or {}).get("totalTimeMinutes") or parser.minutes_from(headline),
