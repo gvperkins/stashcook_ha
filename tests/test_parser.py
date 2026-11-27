@@ -171,6 +171,17 @@ def test_plain_naans():
     assert r["method"][0].startswith("Naans: Mix and knead"), r["method"]
 
 
+def test_school_dinner():
+    r = p.parse_school_dinner("School Dinner - Roast beef and yorkshire pudding / Pasta napolitana",
+                              "Accompaniments of the day, Cheese and crackers and dried fruit, Fresh fruit")
+    assert r == {"main": "Roast beef and yorkshire pudding", "alt": "Pasta napolitana",
+                 "pudding": "Cheese and crackers and dried fruit, fresh fruit"}, r
+    assert p.parse_school_dinner("Family Dinner - Pizza", "") is None
+    keys = ["Fish fingers", "Jumbo fish finger", "Roast chicken", "Chicken curry and naan"]
+    assert keys[p.best_name_match(keys, "Fish fingers")] == "Fish fingers"
+    assert keys[p.best_name_match(keys, "Roast chicken")] == "Roast chicken"
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
