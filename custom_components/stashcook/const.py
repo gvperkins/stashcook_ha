@@ -24,3 +24,9 @@ TAG_BREAKFAST = "24520f28-37fa-4cb0-b207-1a0eb01e2506"
 TAG_SLOTS = {TAG_DINNER: "dinner", TAG_LUNCH: "lunch", TAG_BREAKFAST: "breakfast"}
 
 SLOTS = ("breakfast", "lunch_prep", "lunch", "dinner")
+
+CONF_SOURCES_ENTITY = "sources_entity"
+# Optional entity whose `cards` attribute lists recipe cards [{title, source_url}],
+# e.g. the Food Tracker REST sensor from the kitchen dashboard package.
+DEFAULT_SOURCES_ENTITY = "sensor.kitchen_food_tracker"
+LIBRARY_CACHE_HOURS = 12

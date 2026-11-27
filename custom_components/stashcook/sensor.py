@@ -17,7 +17,7 @@ MEAL_ATTRS = frozenset({
     "key", "date", "slot", "title", "source", "planned", "recipe_id", "url", "image",
     "image_large", "prep_minutes", "cook_minutes", "total_minutes", "servings", "source_name",
     "source_url", "headline", "badge", "note", "intro", "ingredients", "method", "extras",
-    "split", "has_calendar",
+    "split", "has_calendar", "library_match", "image_source", "image_credit", "cards",
 })
 SLOT_SENSORS = [
     ("today", 0, "dinner"), ("today", 0, "lunch"), ("today", 0, "lunch_prep"),
