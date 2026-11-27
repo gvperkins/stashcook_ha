@@ -1,6 +1,6 @@
 # Stashcook for Home Assistant
 
-**Version:** 0.3.0
+**Version:** 0.3.1
 
 Pulls your **Stashcook** meal plan into Home Assistant: today's and tomorrow's meals by slot, full recipe detail (image, times, servings, ingredients, method, source) and a two-week list for dashboards. Optionally merges the matching meal-plan calendar event ("Family Dinner - X", "Lunch - X", "Lunch Prep - X") so meals without a Stashcook recipe still get ingredients, method and reminders.
 
@@ -39,7 +39,7 @@ Large attributes are excluded from the recorder.
 Each meal gets a photo, in this order:
 1. The planned Stashcook recipe's photo.
 2. A recipe from your own Stashcook library that matches the meal: a `Stashcook: <name>` line in the calendar description, or the dish name itself. Its times, servings and links are used too (`library_match: true`).
-3. The main photo of the recipe's source page (`og:image`, `twitter:image` or the schema.org Recipe image). The source is the `Inspired by https://...` line in the description, or the recipe card's source from the optional sources entity (default `sensor.kitchen_food_tracker`, attribute `cards: [{title, source_url}]`). The photo is downloaded once to `/config/www/stashcook/` and served as `/local/stashcook/...` (`image_source: web`, `image_credit: <site>`). Sites that block automated requests (e.g. Tesco Real Food) are skipped; failures are retried weekly.
+3. The main photo of the recipe's source page (`og:image`, `twitter:image` or the schema.org Recipe image). The source is the `Inspired by https://...` line in the description, or the recipe card's source from the optional sources entity (default `sensor.kitchen_food_tracker`, attribute `cards: [{title, source_url}]`). The photo is downloaded once to `/config/www/stashcook/` and served as `/local/stashcook/...` (`image_source: web`, `image_credit: <site>`). Sites that block automated requests (Tesco Real Food, Aldi, delicious. magazine) are skipped; failures are retried weekly.
 
 Otherwise there is no image and a dashboard can show an icon.
 

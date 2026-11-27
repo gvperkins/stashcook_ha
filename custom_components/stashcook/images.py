@@ -38,6 +38,16 @@ _ATTR_RE = re.compile(r'([a-zA-Z:_-]+)\s*=\s*(?:"([^"]*)"|\'([^\']*)\')')
 _LDJSON_RE = re.compile(r'<script[^>]+application/ld\+json[^>]*>(.*?)</script>', re.I | re.S)
 
 
+async def _read_limited(resp: Any, limit: int) -> bytes:
+    """Read the whole body, up to `limit` bytes. (StreamReader.read(n) stops after one chunk.)"""
+    buf = bytearray()
+    async for chunk in resp.content.iter_chunked(64 * 1024):
+        buf.extend(chunk)
+        if len(buf) >= limit:
+            break
+    return bytes(buf[:limit])
+
+
 def find_image_url(html: str, page_url: str) -> str | None:
     """The page's main photo: og:image, twitter:image, then the schema.org Recipe image."""
     metas: dict[str, str] = {}
@@ -94,7 +104,13 @@ class SourceImages:
 
     async def _load(self) -> dict[str, Any]:
         if self._data is None:
-            self._data = await self._store.async_load() or {}
+            data = await self._store.async_load() or {}
+            # Retry failures once after each restart (and drop files saved by 0.3.0,
+            # which could be cut short); after that, failures are retried weekly.
+            self._data = {
+                url: entry for url, entry in data.items()
+                if entry.get("file") and entry.get("v", 0) >= 2
+            }
         return self._data
 
     async def image_for(self, page_url: str | None) -> dict[str, str] | None:
@@ -123,7 +139,7 @@ class SourceImages:
                 if resp.status != 200:
                     _LOGGER.debug("Source page %s returned %s", page_url, resp.status)
                     return None
-                html = (await resp.content.read(MAX_PAGE)).decode(resp.charset or "utf-8", "replace")
+                html = (await _read_limited(resp, MAX_PAGE)).decode(resp.charset or "utf-8", "replace")
             image_url = find_image_url(html, page_url)
             if not image_url:
                 _LOGGER.debug("No photo found on %s", page_url)
@@ -133,8 +149,8 @@ class SourceImages:
                 if resp.status != 200 or ctype not in EXT:
                     _LOGGER.debug("Photo %s returned %s %s", image_url, resp.status, ctype)
                     return None
-                body = await resp.content.read(MAX_IMAGE + 1)
-            if len(body) > MAX_IMAGE:
+                body = await _read_limited(resp, MAX_IMAGE + 1)
+            if len(body) > MAX_IMAGE or len(body) < 1024:
                 return None
         except Exception as err:  # noqa: BLE001 - a missing photo is never fatal
             _LOGGER.debug("Could not fetch a photo for %s: %s", page_url, err)
@@ -143,7 +159,7 @@ class SourceImages:
         name = f"{hashlib.sha1(page_url.encode()).hexdigest()[:16]}.{EXT[ctype]}"
         await self.hass.async_add_executor_job(self._write, name, body)
         host = urlparse(page_url).hostname or ""
-        return {"file": name, "credit": host.removeprefix("www."), "image": image_url}
+        return {"file": name, "credit": host.removeprefix("www."), "image": image_url, "v": 2}
 
     def _write(self, name: str, body: bytes) -> None:
         os.makedirs(self._folder, exist_ok=True)
