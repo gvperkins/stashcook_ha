@@ -30,3 +30,8 @@ CONF_SOURCES_ENTITY = "sources_entity"
 # e.g. the Food Tracker REST sensor from the kitchen dashboard package.
 DEFAULT_SOURCES_ENTITY = "sensor.kitchen_food_tracker"
 LIBRARY_CACHE_HOURS = 12
+
+# Optional JSON file in the HA config folder mapping dish names to recipe pages,
+# {"Macaroni cheese": "https://..."}, used for school dinners and as a last resort
+# for meals with no other photo source.
+PHOTO_SOURCES_FILE = "stashcook_photo_sources.json"

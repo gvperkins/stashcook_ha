@@ -1,6 +1,6 @@
 # Stashcook for Home Assistant
 
-**Version:** 0.3.2
+**Version:** 0.4.0
 
 Pulls your **Stashcook** meal plan into Home Assistant: today's and tomorrow's meals by slot, full recipe detail (image, times, servings, ingredients, method, source) and a two-week list for dashboards. Optionally merges the matching meal-plan calendar event ("Family Dinner - X", "Lunch - X", "Lunch Prep - X") so meals without a Stashcook recipe still get ingredients, method and reminders.
 
@@ -42,6 +42,11 @@ Each meal gets a photo, in this order:
 3. The main photo of the recipe's source page (`og:image`, `twitter:image` or the schema.org Recipe image). The source is the `Inspired by https://...` line in the description, or the recipe card's source from the optional sources entity (default `sensor.kitchen_food_tracker`, attribute `cards: [{title, source_url}]`). The photo is downloaded once to `/config/www/stashcook/` and served as `/local/stashcook/...` (`image_source: web`, `image_credit: <site>`). Sites that block automated requests (Tesco Real Food, Aldi, delicious. magazine) are skipped; failures are retried weekly.
 
 Otherwise there is no image and a dashboard can show an icon.
+
+### Photo sources file
+`/config/stashcook_photo_sources.json` (optional) maps dish names to recipe pages, for example `{"Macaroni cheese": "https://www.bbc.co.uk/food/recipes/macaronicheese_83521"}`. It is re-read whenever it changes.
+- **School dinners**: each `School Dinner - main / alternative` event on the meal-plan calendar becomes `days[].school` on `sensor.stashcook_week`: `{main, alt, pudding, main_image, alt_image, main_credit, alt_credit}`. The photos come from the closest dish name in the file.
+- **Meals** with no other photo source use the file only on an exact dish-name match.
 
 Where both exist, the calendar's ingredients and method win (they describe what was actually bought); the Stashcook recipe fills any gaps and supplies the image, times and source.
 

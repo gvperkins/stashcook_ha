@@ -343,3 +343,19 @@ def best_name_match(names: list[str], title: str | None) -> int | None:
             if score > best_score:
                 best, best_score = idx, score
     return best
+
+
+_SCHOOL_RE = re.compile(r"^\s*school dinner\s*-\s*(.+)$", re.I)
+
+
+def parse_school_dinner(summary: str | None, description: str | None) -> dict[str, Any] | None:
+    """"School Dinner - main / alternative" plus the pudding from the description
+    ("Accompaniments of the day, <pudding>, Fresh fruit")."""
+    match = _SCHOOL_RE.match(summary or "")
+    if not match:
+        return None
+    main, _, alt = match.group(1).partition(" / ")
+    pudding = _clean(description or "")
+    pudding = re.sub(r"^accompaniments of the day,\s*", "", pudding, flags=re.I)
+    pudding = re.sub(r",\s*fresh fruit\s*$", ", fresh fruit", pudding, flags=re.I)
+    return {"main": main.strip(), "alt": alt.strip() or None, "pudding": pudding or None}

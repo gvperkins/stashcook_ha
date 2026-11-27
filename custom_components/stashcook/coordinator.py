@@ -1,7 +1,9 @@
 """Data coordinator: Stashcook planner + recipe detail, merged with the meal-plan calendar."""
 from __future__ import annotations
 
+import json
 import logging
+import os
 from datetime import date, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
@@ -21,6 +23,7 @@ from .const import (
     CONF_SOURCES_ENTITY,
     DEFAULT_SOURCES_ENTITY,
     LIBRARY_CACHE_HOURS,
+    PHOTO_SOURCES_FILE,
     CONF_UPDATE_INTERVAL,
     DAYS_AHEAD,
     DAYS_BACK,
@@ -55,6 +58,8 @@ class StashcookCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._library: tuple[datetime, list[tuple[str, str]]] | None = None
         self._user_id: int | str | None = None
         self._images = SourceImages(hass)
+        self._sources_cache: tuple[float, dict[str, str]] | None = None
+        self._sources: dict[str, str] = {}
         self.sources_entity: str = _opt(entry, CONF_SOURCES_ENTITY, DEFAULT_SOURCES_ENTITY) or ""
         minutes = int(_opt(entry, CONF_UPDATE_INTERVAL, DEFAULT_UPDATE_INTERVAL))
         super().__init__(
@@ -82,6 +87,48 @@ class StashcookCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return cached[1] if cached else None
         self._recipes[recipe_id] = (now, data)
         return data
+
+    async def _load_photo_sources(self) -> dict[str, str]:
+        """The optional {dish name: recipe page} map in the config folder, re-read when it changes."""
+        path = self.hass.config.path(PHOTO_SOURCES_FILE)
+
+        def _read() -> tuple[float, dict[str, str]] | None:
+            if not os.path.exists(path):
+                return None
+            mtime = os.path.getmtime(path)
+            if self._sources_cache and self._sources_cache[0] == mtime:
+                return self._sources_cache
+            with open(path, encoding="utf-8") as fh:
+                data = json.load(fh)
+            return mtime, {str(k): str(v) for k, v in data.items() if isinstance(v, str) and v.startswith("http")}
+
+        try:
+            self._sources_cache = await self.hass.async_add_executor_job(_read)
+        except (OSError, ValueError) as err:
+            _LOGGER.warning("Could not read %s: %s", path, err)
+        return self._sources_cache[1] if self._sources_cache else {}
+
+    def _source_for(self, name: str | None, *, exact_only: bool = False) -> str | None:
+        """Recipe page for a dish name from the photo sources map: exact name first, then closest."""
+        if not name or not self._sources:
+            return None
+        lowered = {k.lower(): v for k, v in self._sources.items()}
+        if name.strip().lower() in lowered:
+            return lowered[name.strip().lower()]
+        if exact_only:
+            return None
+        keys = list(self._sources)
+        idx = parser.best_name_match(keys, name)
+        return self._sources[keys[idx]] if idx is not None else None
+
+    async def _school_photos(self, school: dict[str, Any]) -> dict[str, Any]:
+        out = dict(school)
+        for key in ("main", "alt"):
+            page = self._source_for(school.get(key))
+            found = await self._images.image_for(page) if page else None
+            out[f"{key}_image"] = found["url"] if found else None
+            out[f"{key}_credit"] = found["credit"] if found else None
+        return out
 
     async def _library_match(self, name: str | None) -> str | None:
         """Id of our own Stashcook recipe that matches a dish name, if any."""
@@ -148,9 +195,14 @@ class StashcookCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         except Exception as err:
             raise UpdateFailed(str(err)) from err
 
+        self._sources = await self._load_photo_sources()
         events = await self._calendar_events(start, end + timedelta(days=1))
         cal: dict[tuple[str, str], dict[str, Any]] = {}
+        school: dict[str, dict[str, Any]] = {}
         for ev in events:
+            if parsed_school := parser.parse_school_dinner(ev.get("summary", ""), ev.get("description")):
+                school.setdefault(str(ev.get("start", ""))[:10], parsed_school)
+                continue
             found = parser.slot_for_title(ev.get("summary", ""))
             if not found:
                 continue
@@ -174,7 +226,10 @@ class StashcookCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 meal = await self._build_meal(iso, slot, planner.get((iso, slot)), cal.get((iso, slot)))
                 if meal:
                     slots[slot] = meal
-            days.append({"date": iso, "weekday": day.strftime("%a"), "meals": slots})
+            entry: dict[str, Any] = {"date": iso, "weekday": day.strftime("%a"), "meals": slots}
+            if iso in school:
+                entry["school"] = await self._school_photos(school[iso])
+            days.append(entry)
 
         # Every day carries its own prep lines, so a dashboard can show any day.
         for day in days:
@@ -246,8 +301,9 @@ class StashcookCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         image_url = image.get("medium") or image.get("large")
         image_large = image.get("large") or image.get("medium")
         image_source, image_credit = ("stashcook" if image_url else None), None
-        if not image_url and source.get("url"):
-            found = await self._images.image_for(source["url"])
+        photo_page = source.get("url") or self._source_for(title, exact_only=True)
+        if not image_url and photo_page:
+            found = await self._images.image_for(photo_page)
             if found:
                 image_url = image_large = found["url"]
                 image_source, image_credit = "web", found["credit"]
