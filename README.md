@@ -1,6 +1,6 @@
 # Stashcook for Home Assistant
 
-**Version:** 0.3.1
+**Version:** 0.3.2
 
 Pulls your **Stashcook** meal plan into Home Assistant: today's and tomorrow's meals by slot, full recipe detail (image, times, servings, ingredients, method, source) and a two-week list for dashboards. Optionally merges the matching meal-plan calendar event ("Family Dinner - X", "Lunch - X", "Lunch Prep - X") so meals without a Stashcook recipe still get ingredients, method and reminders.
 

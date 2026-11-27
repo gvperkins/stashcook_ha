@@ -120,7 +120,7 @@ class SourceImages:
         data = await self._load()
         entry = data.get(page_url)
         if entry and entry.get("file") and os.path.exists(os.path.join(self._folder, entry["file"])):
-            return {"url": f"/local/stashcook/{entry['file']}", "credit": entry.get("credit", "")}
+            return {"url": f"/local/stashcook/{entry['file']}?v={int(entry.get('ts', 0))}", "credit": entry.get("credit", "")}
         if entry and not entry.get("file") and time.time() - entry.get("ts", 0) < RETRY_FAILED:
             return None
 
@@ -129,7 +129,7 @@ class SourceImages:
         self._store.async_delay_save(lambda: data, 5)
         if not result:
             return None
-        return {"url": f"/local/stashcook/{result['file']}", "credit": result["credit"]}
+        return {"url": f"/local/stashcook/{result['file']}?v={int(data[page_url]['ts'])}", "credit": result["credit"]}
 
     async def _download(self, page_url: str) -> dict[str, str] | None:
         session = async_get_clientsession(self.hass)
